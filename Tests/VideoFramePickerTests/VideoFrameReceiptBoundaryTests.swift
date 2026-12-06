@@ -167,10 +167,10 @@ final class VideoFrameReceiptBoundaryTests: XCTestCase {
     var failureCount = 0
     let owner = VideoFramePickerOwner(
       inspectAsset: { _ in CMTime(seconds: 2, preferredTimescale: 600) },
-      extractFrame: { asset, seconds, maximumSize in
-        extractedAssets.append(asset)
+      extractFrame: { media, seconds, maximumSize in
+        extractedAssets.append(media.asset)
         let frame = try await VideoFrameExtractor.frame(
-          for: asset, at: seconds, maximumSize: maximumSize, exact: true)
+          for: media.asset, at: seconds, maximumSize: maximumSize, exact: true)
         return VideoFrameSelection(image: frame.image, requestedSeconds: seconds, actualTime: frame.actualTime)
       })
     weak var weakOwner = owner
@@ -209,9 +209,9 @@ final class VideoFrameReceiptBoundaryTests: XCTestCase {
       onSelection: { delivered.append($0) })
     let owner = VideoFramePickerOwner(
       inspectAsset: { _ in CMTime(seconds: 2, preferredTimescale: 600) },
-      extractFrame: { asset, seconds, maximumSize in
+      extractFrame: { media, seconds, maximumSize in
         let frame = try await VideoFrameExtractor.frame(
-          for: asset, at: seconds, maximumSize: maximumSize, exact: true)
+          for: media.asset, at: seconds, maximumSize: maximumSize, exact: true)
         return VideoFrameSelection(image: frame.image, requestedSeconds: seconds, actualTime: frame.actualTime)
       })
     weak var weakOwner = owner

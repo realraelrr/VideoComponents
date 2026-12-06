@@ -107,7 +107,7 @@ public struct VideoFramePickerView<StatusOverlay: View>: View {
   }
 
   private var previewCard: some View {
-    AdaptiveVideoCardLayout(contentAspectRatio: 4 / 3) {
+    AdaptiveVideoCardLayout(contentAspectRatio: owner.previewAspectRatio) {
       ZStack {
         style.background
         if let player = owner.player {

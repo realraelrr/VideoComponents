@@ -44,6 +44,50 @@ final class VideoFrameTests: XCTestCase {
     XCTAssertGreaterThan(abs(nearby.actualTime.seconds - 0.5123), 0.0001)
   }
 
+  func testExactComposedFrameKeepsRenderOrientationOnRotatedTrack() async throws {
+    let asset = try await makeVideo(frameCount: 3, detailed: false)
+    let tracks = try await asset.loadTracks(withMediaType: .video)
+    let track = try XCTUnwrap(tracks.first)
+    let layer = AVMutableVideoCompositionLayerInstruction(assetTrack: track)
+    layer.setTransform(CGAffineTransform(translationX: 32, y: 0), at: .zero)
+    let instruction = AVMutableVideoCompositionInstruction()
+    instruction.timeRange = CMTimeRange(start: .zero, duration: try await asset.load(.duration))
+    instruction.backgroundColor = UIColor.red.cgColor
+    instruction.layerInstructions = [layer]
+    let composition = AVMutableVideoComposition()
+    composition.instructions = [instruction]
+    composition.frameDuration = CMTime(value: 1, timescale: 30)
+    composition.renderSize = CGSize(width: 80, height: 48)
+
+    let size = CGSize(width: 128, height: 128)
+    let composed = try await VideoFrameExtractor.frame(
+      for: asset, at: 0, maximumSize: size, exact: true, videoComposition: composition)
+    XCTAssertEqual(composed.actualTime, .zero)
+    XCTAssertEqual(composed.image.width, 80)
+    XCTAssertEqual(composed.image.height, 48)
+
+    let original = try await VideoFrameExtractor.frame(
+      for: asset, at: 0, maximumSize: size, exact: true, videoComposition: nil)
+    XCTAssertEqual(original.image.width, 96)
+    XCTAssertEqual(original.image.height, 128)
+
+    let context = CIContext()
+    func pixel(_ frame: ExtractedVideoFrame, x: Int) -> [UInt8] {
+      var rgba = [UInt8](repeating: 0, count: 4)
+      context.render(CIImage(cgImage: frame.image), toBitmap: &rgba, rowBytes: 4,
+        bounds: CGRect(x: x, y: 24, width: 1, height: 1), format: .RGBA8,
+        colorSpace: CGColorSpaceCreateDeviceRGB())
+      return rgba
+    }
+    let left = pixel(composed, x: 16)
+    XCTAssertGreaterThan(left[0], 200)
+    XCTAssertLessThan(left[1], 50)
+    XCTAssertLessThan(left[2], 50)
+    for sample in [pixel(composed, x: 64), pixel(original, x: 16)] {
+      XCTAssertTrue(sample.prefix(3).allSatisfy { $0 < 50 }, "Expected dark source pixels, got \(sample)")
+    }
+  }
+
   func testEndAndOutOfRangeRequestsDoNotInventAnExactFrame() async throws {
     let asset = try await makeVideo(frameCount: 60)
     let duration = try await asset.load(.duration).seconds

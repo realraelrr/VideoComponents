@@ -107,8 +107,8 @@ final class SlowVideoExportIntegrationTests: XCTestCase {
 
     for rate in [1.16, 1.17, 1.25] {
       let result = try await SlowVideoExporter.slowedComposition(from: input, audioMix: nil, rate: rate)
-      let resultVideo = try await result.composition.loadTracks(withMediaType: .video)
-      let resultAudio = try await result.composition.loadTracks(withMediaType: .audio)
+      let resultVideo = result.composition.tracks(withMediaType: .video)
+      let resultAudio = result.composition.tracks(withMediaType: .audio)
       let videoEnd = try await XCTUnwrap(resultVideo.first).load(.timeRange).end.seconds
       let audioEnd = try await XCTUnwrap(resultAudio.first).load(.timeRange).end.seconds
       XCTAssertEqual(videoEnd, pictureDuration.seconds / rate, accuracy: 0.002)

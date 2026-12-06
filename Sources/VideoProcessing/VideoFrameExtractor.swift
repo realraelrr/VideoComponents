@@ -25,14 +25,17 @@ public enum VideoFrameExtractor {
     for asset: AVAsset,
     at seconds: Double,
     maximumSize: CGSize,
-    exact: Bool = false
+    exact: Bool = false,
+    videoComposition: AVVideoComposition? = nil
   ) async throws -> ExtractedVideoFrame {
     try Task.checkCancellation()
     guard seconds.isFinite, seconds >= 0 else {
       throw VideoFrameExtractionError.invalidTime
     }
     let time = CMTime(seconds: seconds, preferredTimescale: CMTimeScale(NSEC_PER_SEC))
-    return try await frame(for: asset, at: time, maximumSize: maximumSize, exact: exact)
+    return try await frame(
+      for: asset, at: time, maximumSize: maximumSize, exact: exact, videoComposition: videoComposition
+    )
   }
 
   // Preserve an analyzed frame's rational timestamp for exact poster extraction.
@@ -41,7 +44,8 @@ public enum VideoFrameExtractor {
     for asset: AVAsset,
     at time: CMTime,
     maximumSize: CGSize,
-    exact: Bool
+    exact: Bool,
+    videoComposition: AVVideoComposition? = nil
   ) async throws -> ExtractedVideoFrame {
     try Task.checkCancellation()
     guard maximumSize.width.isFinite, maximumSize.height.isFinite,
@@ -53,7 +57,8 @@ public enum VideoFrameExtractor {
       throw VideoFrameExtractionError.frameUnavailable(cause: nil)
     }
     let generator = AVAssetImageGenerator(asset: asset)
-    generator.appliesPreferredTrackTransform = true
+    generator.videoComposition = videoComposition
+    generator.appliesPreferredTrackTransform = videoComposition == nil
     generator.maximumSize = maximumSize
     if exact {
       generator.requestedTimeToleranceBefore = .zero

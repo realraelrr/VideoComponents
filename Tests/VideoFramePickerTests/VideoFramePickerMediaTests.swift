@@ -1,4 +1,5 @@
 import AVFoundation
+import SwiftUI
 import UIKit
 import XCTest
 @testable import VideoFramePicker
@@ -31,6 +32,7 @@ final class VideoFramePickerMediaTests: XCTestCase {
       )
       try await waitForPicker { owner.preview != nil || owner.failure != nil }
       XCTAssertNil(owner.failure)
+      XCTAssertEqual(owner.previewAspectRatio, 4 / 3)
       let preview = try XCTUnwrap(owner.preview)
       XCTAssertEqual(preview.requestedSeconds, 0)
       XCTAssertEqual(preview.actualTime.seconds, 0, accuracy: 0.001)
@@ -71,6 +73,81 @@ final class VideoFramePickerMediaTests: XCTestCase {
     XCTAssertEqual(owner.player?.rate, 0)
     XCTAssertTrue(owner.player?.isMuted == true)
     XCTAssertFalse(owner.hasPendingSelection)
+  }
+
+  func testComposedPreviewAndSettledSelectionUsePortraitCanvas() async throws {
+    let asset = try await makeVideo(width: 128, height: 96, frameCount: 30, rotated: true)
+    let tracks = try await asset.loadTracks(withMediaType: .video)
+    let layer = AVMutableVideoCompositionLayerInstruction(assetTrack: try XCTUnwrap(tracks.first))
+    layer.setOpacity(0, at: .zero)
+    let instruction = AVMutableVideoCompositionInstruction()
+    instruction.timeRange = CMTimeRange(start: .zero, duration: try await asset.load(.duration))
+    instruction.layerInstructions = [layer]
+    instruction.backgroundColor = UIColor.green.cgColor
+    let composition = AVMutableVideoComposition()
+    composition.instructions = [instruction]
+    composition.frameDuration = CMTime(value: 1, timescale: 30)
+    composition.renderSize = CGSize(width: 720, height: 1280)
+
+    var allowed = true
+    let source = VideoFramePickerSource(identity: "portrait") {
+      .init(asset: asset, videoComposition: composition, validate: {
+        if !allowed { throw PickerTestError.failed }
+      })
+    }
+    let owner = VideoFramePickerOwner()
+    defer { owner.stop() }
+    XCTAssertEqual(owner.previewAspectRatio, 4 / 3)
+    let size = CGSize(width: 180, height: 320)
+    let onFailure: @MainActor (VideoFramePickerFailure) -> Void = { XCTFail("Picker failed: \($0)") }
+    owner.start(source: source, initialTime: 0, maximumFrameSize: size, onFailure: onFailure)
+    try await waitForPicker { owner.preview != nil || owner.failure != nil }
+    let installed = try XCTUnwrap(owner.player?.currentItem?.videoComposition)
+    XCTAssertEqual(installed.renderSize, composition.renderSize)
+    XCTAssertEqual(owner.previewAspectRatio, 9 / 16)
+
+    // Measure the player layer after SwiftUI lays out the real picker card.
+    let host = UIHostingController(rootView: VideoFramePickerView(
+      source: source, maximumFrameSize: size, onSelection: { _ in }, owner: owner))
+    let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 800))
+    window.rootViewController = host
+    window.makeKeyAndVisible()
+    defer { window.isHidden = true; window.rootViewController = nil }
+    func playerLayer(in layer: CALayer) -> AVPlayerLayer? {
+      if let player = layer as? AVPlayerLayer { return player }
+      return layer.sublayers?.lazy.compactMap { playerLayer(in: $0) }.first
+    }
+    try await waitForPicker {
+      host.view.layoutIfNeeded()
+      return (playerLayer(in: host.view.layer)?.bounds.height ?? 0) > 0
+    }
+    let bounds = try XCTUnwrap(playerLayer(in: host.view.layer)).bounds
+    XCTAssertEqual(bounds.width / bounds.height, 9 / 16, accuracy: 0.002)
+
+    var selected: VideoFrameSelection?
+    owner.beginScrubbing()
+    owner.changeSeconds(0.5, callbacks: .init(onFailure: onFailure, onSelection: { selected = $0 }))
+    XCTAssertTrue(owner.isShowingPlayerPreview)
+    XCTAssertNil(selected)
+    owner.endScrubbing(onFailure: onFailure)
+    try await waitForPicker { selected != nil || owner.failure != nil }
+    let selection = try XCTUnwrap(selected)
+    XCTAssertEqual(selection.actualTime.seconds, 0.5, accuracy: 0.001)
+    XCTAssertEqual(selection.image.width, 180)
+    XCTAssertEqual(selection.image.height, 320)
+    var rgba = [UInt8](repeating: 0, count: 4)
+    CIContext().render(CIImage(cgImage: selection.image), toBitmap: &rgba, rowBytes: 4,
+      bounds: CGRect(x: 90, y: 160, width: 1, height: 1), format: .RGBA8,
+      colorSpace: CGColorSpaceCreateDeviceRGB())
+    XCTAssertLessThan(rgba[0], 50)
+    XCTAssertGreaterThan(rgba[1], 200)
+    XCTAssertLessThan(rgba[2], 50)
+    try selection.validate()
+    allowed = false
+    XCTAssertThrowsError(try selection.validate()) { XCTAssertEqual($0 as? PickerTestError, .failed) }
+    owner.stop()
+    XCTAssertEqual(owner.previewAspectRatio, 4 / 3)
+    XCTAssertThrowsError(try selection.validate()) { XCTAssertTrue($0 is CancellationError) }
   }
 
   func testRealEndpointReturnsActualEncodedTimeOrTypedFrameFailure() async throws {

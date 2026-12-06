@@ -1,5 +1,6 @@
 import AVFoundation
 import UIKit
+import VideoPlayback
 import XCTest
 @testable import VideoFramePicker
 
@@ -49,7 +50,7 @@ final class PickerFrames {
   }
   private(set) var requests: [Request] = []
 
-  func extract(_ asset: AVAsset, seconds: Double, maximumSize: CGSize) async throws -> VideoFrameSelection {
+  func extract(_ media: PlaybackLoadedMedia, seconds: Double, maximumSize: CGSize) async throws -> VideoFrameSelection {
     let gate = PickerGate<VideoFrameSelection>()
     requests.append(Request(seconds: seconds, maximumSize: maximumSize, gate: gate))
     return try await gate.run()

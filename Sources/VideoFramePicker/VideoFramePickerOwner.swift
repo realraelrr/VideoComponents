@@ -19,6 +19,11 @@ final class VideoFramePickerOwner {
     access(keyPath: \.player)
     return storedPlayer
   }
+  @ObservationIgnored private var storedPreviewAspectRatio: CGFloat = 4 / 3
+  var previewAspectRatio: CGFloat {
+    access(keyPath: \.previewAspectRatio)
+    return storedPreviewAspectRatio
+  }
   private(set) var duration = 0.0
   private(set) var selectedSeconds = 0.0
   @ObservationIgnored private var storedPreview: VideoFrameSelection?
@@ -64,11 +69,11 @@ final class VideoFramePickerOwner {
   @ObservationIgnored private var frameTask: Task<Void, Never>?
   @ObservationIgnored private let inspectAsset: @MainActor (AVAsset) async throws -> CMTime
   @ObservationIgnored private let extractFrame:
-    @MainActor (AVAsset, Double, CGSize) async throws -> VideoFrameSelection
+    @MainActor (PlaybackLoadedMedia, Double, CGSize) async throws -> VideoFrameSelection
 
   init(
     inspectAsset: @escaping @MainActor (AVAsset) async throws -> CMTime = VideoFramePickerOwner.inspect,
-    extractFrame: @escaping @MainActor (AVAsset, Double, CGSize) async throws -> VideoFrameSelection
+    extractFrame: @escaping @MainActor (PlaybackLoadedMedia, Double, CGSize) async throws -> VideoFrameSelection
       = VideoFramePickerOwner.extract
   ) {
     self.inspectAsset = inspectAsset
@@ -174,6 +179,9 @@ final class VideoFramePickerOwner {
     guard isCurrent(source: generation) else { return false }
     isShowingPlayerPreview = false
     guard isCurrent(source: generation) else { return false }
+    guard mutateCurrent(\.previewAspectRatio, source: generation, {
+      storedPreviewAspectRatio = 4 / 3
+    }) else { return false }
     duration = 0
     guard isCurrent(source: generation) else { return false }
     selectedSeconds = 0
@@ -264,6 +272,7 @@ final class VideoFramePickerOwner {
     guard isCurrent(source: generation) else { return }
     let item = AVPlayerItem(asset: media.asset)
     item.audioMix = media.audioMix
+    item.videoComposition = media.videoComposition
     let player = AVPlayer(playerItem: item)
     player.isMuted = true
     player.pause()
@@ -275,6 +284,13 @@ final class VideoFramePickerOwner {
       storedPlayer = player
     }) else { return }
     guard self.player === player, player.currentItem === item else { return }
+    guard mutateCurrent(\.previewAspectRatio, source: generation, {
+      if let size = media.videoComposition?.renderSize, size.width > 0, size.height > 0 {
+        storedPreviewAspectRatio = size.width / size.height
+      } else {
+        storedPreviewAspectRatio = 4 / 3
+      }
+    }) else { return }
     isShowingPlayerPreview = true
     guard isCurrent(source: generation), self.player === player,
           player.currentItem === item else { return }
@@ -341,7 +357,7 @@ final class VideoFramePickerOwner {
         try Task.checkCancellation()
         try self?.validateCurrent(media, source: source, request: generation)
         guard self?.isCurrent(source: source, request: generation) == true else { return }
-        let decoded = try await extractFrame(media.asset, seconds, maximumSize)
+        let decoded = try await extractFrame(media, seconds, maximumSize)
         try Task.checkCancellation()
         guard let frame = self?.scopedSelection(
           decoded, media: media, source: source, request: generation
@@ -528,8 +544,9 @@ final class VideoFramePickerOwner {
   }
 
   private static func extract(
-    _ asset: AVAsset, seconds: Double, maximumSize: CGSize
+    _ media: PlaybackLoadedMedia, seconds: Double, maximumSize: CGSize
   ) async throws -> VideoFrameSelection {
+    let asset = media.asset
     var frameSeconds = seconds
     let duration = try await asset.load(.duration)
     if duration > .zero, seconds >= duration.seconds {
@@ -549,7 +566,8 @@ final class VideoFramePickerOwner {
       frameSeconds = lastVideoTime.seconds
     }
     let frame = try await VideoFrameExtractor.frame(
-      for: asset, at: frameSeconds, maximumSize: maximumSize, exact: true
+      for: asset, at: frameSeconds, maximumSize: maximumSize, exact: true,
+      videoComposition: media.videoComposition
     )
     return VideoFrameSelection(
       image: frame.image, requestedSeconds: seconds, actualTime: frame.actualTime

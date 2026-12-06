@@ -7,15 +7,18 @@ import UIKit
 @MainActor public struct PlaybackLoadedMedia {
   public let asset: AVAsset
   public let audioMix: AVAudioMix?
+  public let videoComposition: AVVideoComposition?
   public let validate: @MainActor () throws -> Void
 
   public init(
     asset: AVAsset,
     audioMix: AVAudioMix? = nil,
+    videoComposition: AVVideoComposition? = nil,
     validate: @escaping @MainActor () throws -> Void = {}
   ) {
     self.asset = asset
     self.audioMix = audioMix
+    self.videoComposition = videoComposition
     self.validate = validate
   }
 }
