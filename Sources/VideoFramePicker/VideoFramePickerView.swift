@@ -10,6 +10,9 @@ import VideoPlayback
 /// Loader, initial time and frame size are snapshotted for each source identity;
 /// selection/failure callbacks are snapshotted at each user value change.
 ///
+/// `onPreviewChanged` delivers settled previews, including the initial frame,
+/// and nil when the picker clears its preview.
+///
 /// Activity reports pending-user-selection edges, including the initial false.
 /// Its destination must belong to this mounted instance for its entire lifetime.
 /// Replacing the closure does not replay current activity. To transfer observation
@@ -22,11 +25,31 @@ public struct VideoFramePickerView<StatusOverlay: View>: View {
   private let labels: VideoFramePickerLabels
   private let style: VideoFramePickerStyle
   private let onSelectionActivityChanged: @MainActor (Bool) -> Void
+  private let onPreviewChanged: @MainActor (VideoFrameSelection?) -> Void
   private let onFailure: @MainActor (VideoFramePickerFailure) -> Void
   private let onSelection: @MainActor (VideoFrameSelection) async throws -> Void
   private let statusOverlay: @MainActor (VideoFramePickerSourceStatus) -> StatusOverlay
   private let usesDefaultSourcePresentation: Bool
   @State private var owner: VideoFramePickerOwner
+
+  public init(
+    source: VideoFramePickerSource,
+    initialTime: Double?,
+    maximumFrameSize: CGSize,
+    labels: VideoFramePickerLabels,
+    style: VideoFramePickerStyle,
+    @ViewBuilder statusOverlay: @escaping @MainActor (VideoFramePickerSourceStatus) -> StatusOverlay,
+    onSelectionActivityChanged: @escaping @MainActor (Bool) -> Void,
+    onFailure: @escaping @MainActor (VideoFramePickerFailure) -> Void,
+    onSelection: @escaping @MainActor (VideoFrameSelection) async throws -> Void
+  ) {
+    self.init(
+      source: source, initialTime: initialTime, maximumFrameSize: maximumFrameSize,
+      labels: labels, style: style, statusOverlay: statusOverlay,
+      onSelectionActivityChanged: onSelectionActivityChanged, onPreviewChanged: { _ in },
+      onFailure: onFailure, onSelection: onSelection
+    )
+  }
 
   public init(
     source: VideoFramePickerSource,
@@ -36,14 +59,15 @@ public struct VideoFramePickerView<StatusOverlay: View>: View {
     style: VideoFramePickerStyle = .init(),
     @ViewBuilder statusOverlay: @escaping @MainActor (VideoFramePickerSourceStatus) -> StatusOverlay,
     onSelectionActivityChanged: @escaping @MainActor (Bool) -> Void = { _ in },
+    onPreviewChanged: @escaping @MainActor (VideoFrameSelection?) -> Void = { _ in },
     onFailure: @escaping @MainActor (VideoFramePickerFailure) -> Void = { _ in },
     onSelection: @escaping @MainActor (VideoFrameSelection) async throws -> Void
   ) {
     self.init(
       source: source, initialTime: initialTime, maximumFrameSize: maximumFrameSize,
       labels: labels, style: style, onSelectionActivityChanged: onSelectionActivityChanged,
-      onFailure: onFailure, onSelection: onSelection, statusOverlay: statusOverlay,
-      usesDefaultSourcePresentation: false, owner: VideoFramePickerOwner()
+      onPreviewChanged: onPreviewChanged, onFailure: onFailure, onSelection: onSelection,
+      statusOverlay: statusOverlay, usesDefaultSourcePresentation: false, owner: VideoFramePickerOwner()
     )
   }
 
@@ -54,6 +78,7 @@ public struct VideoFramePickerView<StatusOverlay: View>: View {
     labels: VideoFramePickerLabels = .init(),
     style: VideoFramePickerStyle = .init(),
     onSelectionActivityChanged: @escaping @MainActor (Bool) -> Void = { _ in },
+    onPreviewChanged: @escaping @MainActor (VideoFrameSelection?) -> Void = { _ in },
     onFailure: @escaping @MainActor (VideoFramePickerFailure) -> Void = { _ in },
     onSelection: @escaping @MainActor (VideoFrameSelection) async throws -> Void,
     statusOverlay: @escaping @MainActor (VideoFramePickerSourceStatus) -> StatusOverlay,
@@ -66,6 +91,7 @@ public struct VideoFramePickerView<StatusOverlay: View>: View {
     self.labels = labels
     self.style = style
     self.onSelectionActivityChanged = onSelectionActivityChanged
+    self.onPreviewChanged = onPreviewChanged
     self.onFailure = onFailure
     self.onSelection = onSelection
     self.statusOverlay = statusOverlay
@@ -92,9 +118,13 @@ public struct VideoFramePickerView<StatusOverlay: View>: View {
     .onChange(of: owner.hasPendingSelection, initial: true) { _, pending in
       onSelectionActivityChanged(pending)
     }
+    .onChange(of: owner.previewRequestID) {
+      onPreviewChanged(owner.preview)
+    }
     .onDisappear {
       owner.stop()
       // onChange is not guaranteed to run once its view has been removed.
+      onPreviewChanged(nil)
       onSelectionActivityChanged(false)
     }
   }
@@ -175,18 +205,37 @@ public struct VideoFramePickerView<StatusOverlay: View>: View {
 extension VideoFramePickerView where StatusOverlay == EmptyView {
   public init(
     source: VideoFramePickerSource,
+    initialTime: Double?,
+    maximumFrameSize: CGSize,
+    labels: VideoFramePickerLabels,
+    style: VideoFramePickerStyle,
+    onSelectionActivityChanged: @escaping @MainActor (Bool) -> Void,
+    onFailure: @escaping @MainActor (VideoFramePickerFailure) -> Void,
+    onSelection: @escaping @MainActor (VideoFrameSelection) async throws -> Void
+  ) {
+    self.init(
+      source: source, initialTime: initialTime, maximumFrameSize: maximumFrameSize,
+      labels: labels, style: style, onSelectionActivityChanged: onSelectionActivityChanged,
+      onPreviewChanged: { _ in }, onFailure: onFailure, onSelection: onSelection
+    )
+  }
+
+  public init(
+    source: VideoFramePickerSource,
     initialTime: Double? = nil,
     maximumFrameSize: CGSize = CGSize(width: 1280, height: 1280),
     labels: VideoFramePickerLabels = .init(),
     style: VideoFramePickerStyle = .init(),
     onSelectionActivityChanged: @escaping @MainActor (Bool) -> Void = { _ in },
+    onPreviewChanged: @escaping @MainActor (VideoFrameSelection?) -> Void = { _ in },
     onFailure: @escaping @MainActor (VideoFramePickerFailure) -> Void = { _ in },
     onSelection: @escaping @MainActor (VideoFrameSelection) async throws -> Void
   ) {
     self.init(
       source: source, initialTime: initialTime, maximumFrameSize: maximumFrameSize,
       labels: labels, style: style, onSelectionActivityChanged: onSelectionActivityChanged,
-      onFailure: onFailure, onSelection: onSelection, owner: VideoFramePickerOwner()
+      onPreviewChanged: onPreviewChanged, onFailure: onFailure, onSelection: onSelection,
+      owner: VideoFramePickerOwner()
     )
   }
 
@@ -197,6 +246,7 @@ extension VideoFramePickerView where StatusOverlay == EmptyView {
     labels: VideoFramePickerLabels = .init(),
     style: VideoFramePickerStyle = .init(),
     onSelectionActivityChanged: @escaping @MainActor (Bool) -> Void = { _ in },
+    onPreviewChanged: @escaping @MainActor (VideoFrameSelection?) -> Void = { _ in },
     onFailure: @escaping @MainActor (VideoFramePickerFailure) -> Void = { _ in },
     onSelection: @escaping @MainActor (VideoFrameSelection) async throws -> Void,
     owner: VideoFramePickerOwner
@@ -204,8 +254,8 @@ extension VideoFramePickerView where StatusOverlay == EmptyView {
     self.init(
       source: source, initialTime: initialTime, maximumFrameSize: maximumFrameSize,
       labels: labels, style: style, onSelectionActivityChanged: onSelectionActivityChanged,
-      onFailure: onFailure, onSelection: onSelection, statusOverlay: { _ in EmptyView() },
-      usesDefaultSourcePresentation: true, owner: owner
+      onPreviewChanged: onPreviewChanged, onFailure: onFailure, onSelection: onSelection,
+      statusOverlay: { _ in EmptyView() }, usesDefaultSourcePresentation: true, owner: owner
     )
   }
 }

@@ -19,6 +19,36 @@ final class PlaybackLoadedMediaTests: XCTestCase {
     try session.currentLoadedMedia?.validate()
   }
 
+  func testInstallationAndReplacementUseVideoCompositionCanvas() async throws {
+    let fixture = try await nativeMedia(trackID: 301, startVolume: 1, endVolume: 1)
+    let instruction = AVMutableVideoCompositionInstruction()
+    instruction.timeRange = CMTimeRange(start: .zero, duration: try await fixture.asset.load(.duration))
+    instruction.layerInstructions = []
+
+    func media(canvas: CGSize) -> PlaybackLoadedMedia {
+      let composition = AVMutableVideoComposition()
+      composition.instructions = [instruction]
+      composition.frameDuration = CMTime(value: 1, timescale: 30)
+      composition.renderSize = canvas
+      return PlaybackLoadedMedia(asset: fixture.asset, videoComposition: composition)
+    }
+
+    let portrait = CGSize(width: 90, height: 160)
+    let session = try await readySession(media: media(canvas: portrait))
+    defer { session.cleanup() }
+    XCTAssertEqual(session.player.currentItem?.videoComposition?.renderSize, portrait)
+    XCTAssertEqual(session.videoAspectRatio, 9 / 16)
+
+    let landscape = CGSize(width: 160, height: 90)
+    try await boundedReplacement(media(canvas: landscape), in: session)
+    XCTAssertEqual(session.player.currentItem?.videoComposition?.renderSize, landscape)
+    XCTAssertEqual(session.videoAspectRatio, 16 / 9)
+
+    try await boundedReplacement(fixture.loadedMedia(), in: session)
+    XCTAssertNil(session.player.currentItem?.videoComposition)
+    try await waitUntil { session.videoAspectRatio == nil }
+  }
+
   func testHighQualityReplacementUpdatesNativeAssetAndAudioMixTogether() async throws {
     let original = try await nativeMedia(trackID: 102, startVolume: 0.1, endVolume: 0.4)
     let highQuality = try await nativeMedia(trackID: 202, startVolume: 0.25, endVolume: 0.85)

@@ -271,6 +271,7 @@ import UIKit
       guard replacementGeneration == generation, loadedResource == identity,
         player.currentItem === original else { throw CancellationError() }
       candidate.audioMix = media.audioMix
+      candidate.videoComposition = media.videoComposition
 
       let interruptedTarget = endInteractionForAccessRefresh()
       let time = pendingTransport?.target ?? interruptedTarget ?? player.currentTime()
@@ -316,7 +317,7 @@ import UIKit
       observePlaybackEnd(for: candidate, token: token)
       observePlayerBuffering(token: token)
       observePlayerTime(token: token)
-      startAspectRatioLoad(for: media.asset, token: token)
+      startAspectRatioLoad(for: media, token: token)
       try await withTaskCancellationHandler {
         try await withCheckedThrowingContinuation { continuation in
           replacementContinuation = continuation
@@ -410,7 +411,7 @@ import UIKit
       observePlaybackEnd(for: snapshot.item, token: token)
       observePlayerBuffering(token: token)
       observePlayerTime(token: token)
-      startAspectRatioLoad(for: snapshot.item.asset, token: token)
+      startAspectRatioLoad(for: snapshot.media, token: token)
       beginTransport(to: snapshot.time)
       if snapshot.item.status == .readyToPlay { handlePlayerReady(token: token) }
     }
@@ -578,7 +579,7 @@ import UIKit
       startPreviewImageLoad(for: video, token: token)
     }
     if videoAspectRatio == nil {
-      startAspectRatioLoad(for: snapshot.media.asset, token: token)
+      startAspectRatioLoad(for: snapshot.media, token: token)
     }
     currentLoadedMedia = snapshot.media
     player.replaceCurrentItem(with: snapshot.item)
@@ -681,10 +682,11 @@ import UIKit
     guard playbackCoordinator.isCurrent(token) else { return }
 
     startPreviewImageLoad(for: video, token: token)
-    startAspectRatioLoad(for: media.asset, token: token)
+    startAspectRatioLoad(for: media, token: token)
     playbackCoordinator.transition(to: .loadingPlayerItem, token: token)
     let playerItem = AVPlayerItem(asset: media.asset)
     playerItem.audioMix = media.audioMix
+    playerItem.videoComposition = media.videoComposition
     currentLoadedMedia = media
     player.replaceCurrentItem(with: playerItem)
     observePlayerItemStatus(playerItem, token: token)
@@ -1186,10 +1188,15 @@ import UIKit
   }
 
   private func startAspectRatioLoad(
-    for asset: AVAsset,
+    for media: PlaybackLoadedMedia,
     token: PlaybackState.GenerationToken
   ) {
     cancelAspectRatioLoad()
+    if let size = media.videoComposition?.renderSize, size.width > 0, size.height > 0 {
+      videoAspectRatio = size.width / size.height
+      return
+    }
+    let asset = media.asset
     aspectRatioTask = Task { [weak self] in
       var aspectRatio: CGFloat?
       do {

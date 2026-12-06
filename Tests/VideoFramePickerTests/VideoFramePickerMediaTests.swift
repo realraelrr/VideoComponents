@@ -6,6 +6,89 @@ import XCTest
 
 @MainActor
 final class VideoFramePickerMediaTests: XCTestCase {
+  func testViewDeliversInitialPreviewAndClearsItOnSourceSwitchAndStop() async throws {
+    let asset = try await makeVideo(width: 128, height: 96, frameCount: 3)
+    let secondLoad = PickerGate<Void>()
+    var invalidate: (@MainActor () -> Void)?
+    var previews: [VideoFrameSelection?] = []
+    func picker(_ identity: String) -> VideoFramePickerView<EmptyView> {
+      VideoFramePickerView(
+        source: .init(identity: identity, onInvalidation: { callback in
+          invalidate = callback
+          return { invalidate = nil }
+        }, load: {
+          if identity == "second" { try await secondLoad.run() }
+          return .init(asset: asset)
+        }),
+        initialTime: 0, onPreviewChanged: { previews.append($0) },
+        onFailure: { XCTFail("Unexpected picker failure: \($0)") },
+        onSelection: { _ in XCTFail("Initial preview must not commit a user selection") }
+      )
+    }
+    let host = UIHostingController(rootView: picker("first"))
+    let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 800))
+    window.rootViewController = host
+    window.makeKeyAndVisible()
+    defer {
+      window.isHidden = true
+      window.rootViewController = nil
+      secondLoad.finish(.failure(CancellationError()))
+    }
+    try await waitForPicker { previews.count == 1 }
+    let first = try XCTUnwrap(previews[0])
+    try first.validate()
+    XCTAssertEqual(first.actualTime, .zero)
+
+    host.rootView = picker("second")
+    try await waitForPicker { secondLoad.started && previews.count == 2 }
+    XCTAssertNil(previews[1])
+    XCTAssertThrowsError(try first.validate())
+
+    secondLoad.finish(.success(()))
+    try await waitForPicker { previews.count == 3 }
+    let second = try XCTUnwrap(previews[2])
+    try second.validate()
+    XCTAssertEqual(second.actualTime, first.actualTime)
+    try XCTUnwrap(invalidate)()
+    try await waitForPicker { previews.count == 4 }
+    XCTAssertNil(previews[3])
+    XCTAssertThrowsError(try second.validate())
+  }
+
+  func testViewReportsNewPreviewAtSameTimeAndClearsOnDisappearance() async throws {
+    let fixture = PickerFixture()
+    var previews: [VideoFrameSelection?] = []
+    let host = UIHostingController(rootView: VideoFramePickerView(
+      source: .init(identity: "repeat", load: { .init(asset: fixture.asset) }),
+      onPreviewChanged: { previews.append($0) }, onSelection: { _ in },
+      statusOverlay: { _ in EmptyView() }, usesDefaultSourcePresentation: false, owner: fixture.owner
+    ))
+    let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 800))
+    window.rootViewController = host
+    window.makeKeyAndVisible()
+    defer { window.isHidden = true; window.rootViewController = nil; fixture.stop() }
+    try await waitForPicker { fixture.frames.requests.count == 1 }
+    fixture.frames.succeed(0)
+    try await waitForPicker { previews.count == 1 }
+    let first = try XCTUnwrap(previews[0])
+
+    fixture.owner.beginScrubbing()
+    fixture.owner.endScrubbing(onFailure: fixture.callbacks.onFailure)
+    try await waitForPicker { fixture.frames.requests.count == 2 }
+    fixture.frames.succeed(1)
+    try await waitForPicker { previews.count == 2 }
+    let second = try XCTUnwrap(previews[1])
+    XCTAssertEqual(second.requestedSeconds, first.requestedSeconds)
+    XCTAssertEqual(second.actualTime, first.actualTime)
+    XCTAssertThrowsError(try first.validate())
+    try second.validate()
+
+    window.rootViewController = nil
+    try await waitForPicker { previews.count == 3 }
+    XCTAssertNil(previews[2])
+    XCTAssertThrowsError(try second.validate())
+  }
+
   func testRealCompositionProducesExactFrameInPausedPlayer() async throws {
     let source = try await makeVideo(width: 128, height: 96, frameCount: 30)
     let asset = AVMutableComposition()

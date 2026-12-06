@@ -26,10 +26,14 @@ final class VideoFramePickerOwner {
   }
   private(set) var duration = 0.0
   private(set) var selectedSeconds = 0.0
-  @ObservationIgnored private var storedPreview: VideoFrameSelection?
+  @ObservationIgnored private var storedPreview: (request: UUID, frame: VideoFrameSelection)?
   var preview: VideoFrameSelection? {
     access(keyPath: \.preview)
-    return storedPreview
+    return storedPreview?.frame
+  }
+  var previewRequestID: UUID? {
+    access(keyPath: \.preview)
+    return storedPreview?.request
   }
   private(set) var isScrubbing = false
   private(set) var isShowingPlayerPreview = false
@@ -387,7 +391,7 @@ final class VideoFramePickerOwner {
     try frame.validate()
     guard try mutateCurrent(\.preview, source: source, request: generation, {
       try frame.validate()
-      storedPreview = frame
+      storedPreview = (generation, frame)
     }) else { return false }
     try frame.validate()
     isShowingPlayerPreview = false
