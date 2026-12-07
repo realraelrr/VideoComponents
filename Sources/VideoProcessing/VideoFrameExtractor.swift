@@ -38,9 +38,8 @@ public enum VideoFrameExtractor {
     )
   }
 
-  // Preserve an analyzed frame's rational timestamp for exact poster extraction.
-  // The public seconds API remains the convenience entry point for host callers.
-  static func frame(
+  /// Extracts a frame while preserving a rational timestamp for exact requests.
+  public static func frame(
     for asset: AVAsset,
     at time: CMTime,
     maximumSize: CGSize,

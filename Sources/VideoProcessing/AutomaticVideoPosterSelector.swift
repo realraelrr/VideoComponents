@@ -29,6 +29,14 @@ public enum AutomaticVideoPosterSelector {
   /// Selects a representative frame from candidates near the best technical quality.
   /// This bounded heuristic does not identify people, actions, or a best dance pose.
   public static func select(from asset: AVAsset) async throws -> SelectedVideoPoster {
+    let frame = try await selectFrame(from: asset, videoComposition: nil)
+    return SelectedVideoPoster(image: UIImage(cgImage: frame.image))
+  }
+
+  /// Applies the same selection to rendered video and returns its exact frame time.
+  public static func selectFrame(
+    from asset: AVAsset, videoComposition: AVVideoComposition?
+  ) async throws -> ExtractedVideoFrame {
     try Task.checkCancellation()
     let duration: Double
     do {
@@ -37,9 +45,9 @@ public enum AutomaticVideoPosterSelector {
       try Task.checkCancellation()
       throw SelectionError.assetUnavailable(cause: error)
     }
-    return try await select(duration: duration) { time, maximumSize, exact in
+    return try await selectFrame(duration: duration) { time, maximumSize, exact in
       try await VideoFrameExtractor.frame(
-        for: asset, at: time, maximumSize: maximumSize, exact: exact
+        for: asset, at: time, maximumSize: maximumSize, exact: exact, videoComposition: videoComposition
       )
     }
   }
@@ -50,6 +58,14 @@ public enum AutomaticVideoPosterSelector {
     duration: Double,
     extract: @MainActor (CMTime, CGSize, Bool) async throws -> ExtractedVideoFrame
   ) async throws -> SelectedVideoPoster {
+    let frame = try await selectFrame(duration: duration, extract: extract)
+    return SelectedVideoPoster(image: UIImage(cgImage: frame.image))
+  }
+
+  private static func selectFrame(
+    duration: Double,
+    extract: @MainActor (CMTime, CGSize, Bool) async throws -> ExtractedVideoFrame
+  ) async throws -> ExtractedVideoFrame {
     try Task.checkCancellation()
     var candidates: [Candidate] = []
     var observedTimes: [CMTime] = []
@@ -89,7 +105,7 @@ public enum AutomaticVideoPosterSelector {
       guard frame.actualTime.isNumeric, CMTimeCompare(frame.actualTime, selected.actualTime) == 0 else {
         throw SelectionError.noUsableFrame
       }
-      return SelectedVideoPoster(image: UIImage(cgImage: frame.image))
+      return frame
     } catch {
       try Task.checkCancellation()
       throw error
