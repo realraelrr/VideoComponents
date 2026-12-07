@@ -4,6 +4,7 @@ import UIKit
 struct VideoZoomContext {
   let isZooming: Bool
   let isMultiTouchGestureActive: Bool
+  let contentRect: CGRect
   let resetZoom: @MainActor () -> Void
 }
 
@@ -14,10 +15,12 @@ struct ZoomableVideoContainer<Content: View, Overlay: View>: View {
   let isGestureEnabled: Bool
   let cornerRadius: CGFloat
   let isInline: Bool
+  let allowsHoldGesture: Bool
   let shouldReceivePlaybackTouch: ((UITouch, UIView) -> Bool)?
   let onLongPressStateChanged: @MainActor (UIGestureRecognizer.State) -> Void
-  let onDoubleTap: @MainActor () -> Void
-  let onSingleTap: (@MainActor () -> Void)?
+  let onDoubleTap: (@MainActor () -> Void)?
+  let onSingleTap: (@MainActor (CGPoint, CGRect) -> Void)?
+  let gestureAccessibility: AnyView?
   let content: Content
   let overlay: (VideoZoomContext) -> Overlay
 
@@ -35,10 +38,12 @@ struct ZoomableVideoContainer<Content: View, Overlay: View>: View {
     isGestureEnabled: Bool,
     cornerRadius: CGFloat,
     isInline: Bool = false,
+    allowsHoldGesture: Bool = true,
     shouldReceivePlaybackTouch: ((UITouch, UIView) -> Bool)?,
     onLongPressStateChanged: @escaping @MainActor (UIGestureRecognizer.State) -> Void,
-    onDoubleTap: @escaping @MainActor () -> Void,
-    onSingleTap: (@MainActor () -> Void)? = nil,
+    onDoubleTap: (@MainActor () -> Void)?,
+    onSingleTap: (@MainActor (CGPoint, CGRect) -> Void)? = nil,
+    gestureAccessibility: AnyView? = nil,
     @ViewBuilder content: () -> Content,
     @ViewBuilder overlay: @escaping (VideoZoomContext) -> Overlay
   ) {
@@ -48,10 +53,12 @@ struct ZoomableVideoContainer<Content: View, Overlay: View>: View {
     self.isGestureEnabled = isGestureEnabled
     self.cornerRadius = cornerRadius
     self.isInline = isInline
+    self.allowsHoldGesture = allowsHoldGesture
     self.shouldReceivePlaybackTouch = shouldReceivePlaybackTouch
     self.onLongPressStateChanged = onLongPressStateChanged
     self.onDoubleTap = onDoubleTap
     self.onSingleTap = onSingleTap
+    self.gestureAccessibility = gestureAccessibility
     self.content = content()
     self.overlay = overlay
   }
@@ -69,8 +76,9 @@ struct ZoomableVideoContainer<Content: View, Overlay: View>: View {
         .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
 
         if isGestureEnabled || isInline {
-          VideoGestureSurface(
+          let touchSurface = VideoGestureSurface(
             isInline: isInline,
+            allowsHoldGesture: allowsHoldGesture,
             isGestureEnabled: isGestureEnabled,
             isZoomed: isCurrentScaleZoomed,
             isMultiTouchGestureActive: isMultiTouchGestureActive,
@@ -81,12 +89,20 @@ struct ZoomableVideoContainer<Content: View, Overlay: View>: View {
             onPanUpdate: { value in handlePan(value, in: proxy.size) },
             onLongPressStateChanged: onLongPressStateChanged,
             onDoubleTap: onDoubleTap,
-            onSingleTap: onSingleTap
+            onSingleTap: onSingleTap.map { action in
+              { @MainActor point in action(point, zoomContext(in: proxy.size).contentRect) }
+            }
           )
-          .frame(width: proxy.size.width, height: proxy.size.height)
+          Group {
+            if let gestureAccessibility {
+              touchSurface.accessibilityRepresentation { gestureAccessibility }
+            } else {
+              touchSurface
+            }
+          }.frame(width: proxy.size.width, height: proxy.size.height)
         }
 
-        overlay(zoomContext)
+        overlay(zoomContext(in: proxy.size))
           .frame(width: proxy.size.width, height: proxy.size.height)
       }
       .onChange(of: proxy.size) { _, _ in
@@ -112,10 +128,9 @@ struct ZoomableVideoContainer<Content: View, Overlay: View>: View {
 
     switch value.state {
     case .began:
-      isActivePinchGesture = value.location.x >= 0 &&
-        value.location.x <= containerSize.width &&
-        value.location.y >= 0 &&
-        value.location.y <= containerSize.height
+      isActivePinchGesture =
+        value.location.x >= 0 && value.location.x <= containerSize.width && value.location.y >= 0
+        && value.location.y <= containerSize.height
       guard isActivePinchGesture else { return }
       isMultiTouchGestureActive = true
 
@@ -136,10 +151,11 @@ struct ZoomableVideoContainer<Content: View, Overlay: View>: View {
 
   private func handlePan(_ value: SupplementPanGestureValue, in containerSize: CGSize) {
     guard value.state == .changed, isCurrentScaleZoomed, !isMultiTouchGestureActive else { return }
-    currentOffset = boundedOffset(CGSize(
-      width: currentOffset.width + value.translation.width,
-      height: currentOffset.height + value.translation.height
-    ), in: containerSize)
+    currentOffset = boundedOffset(
+      CGSize(
+        width: currentOffset.width + value.translation.width,
+        height: currentOffset.height + value.translation.height
+      ), in: containerSize)
   }
 
   private func updatePinch(_ value: SupplementPinchGestureValue, in containerSize: CGSize) {
@@ -147,10 +163,11 @@ struct ZoomableVideoContainer<Content: View, Overlay: View>: View {
     let ratio = currentScale / gestureStartScale
     let center = CGPoint(x: containerSize.width / 2, y: containerSize.height / 2)
     // Keep the source point beneath the starting fingers beneath the current fingers.
-    currentOffset = boundedOffset(CGSize(
-      width: value.location.x - center.x - (gestureStartLocation.x - center.x - gestureStartOffset.width) * ratio,
-      height: value.location.y - center.y - (gestureStartLocation.y - center.y - gestureStartOffset.height) * ratio
-    ), in: containerSize)
+    currentOffset = boundedOffset(
+      CGSize(
+        width: value.location.x - center.x - (gestureStartLocation.x - center.x - gestureStartOffset.width) * ratio,
+        height: value.location.y - center.y - (gestureStartLocation.y - center.y - gestureStartOffset.height) * ratio
+      ), in: containerSize)
     updateIsZooming()
   }
 
@@ -191,10 +208,16 @@ struct ZoomableVideoContainer<Content: View, Overlay: View>: View {
     VideoZoomConfig.isZoomed(currentScale)
   }
 
-  private var zoomContext: VideoZoomContext {
-    VideoZoomContext(
+  private func zoomContext(in size: CGSize) -> VideoZoomContext {
+    let fit = VideoZoomGeometry.contentRect(containerSize: size, contentAspectRatio: contentAspectRatio)
+    let width = fit.width * currentScale
+    let height = fit.height * currentScale
+    return VideoZoomContext(
       isZooming: isCurrentScaleZoomed,
       isMultiTouchGestureActive: isMultiTouchGestureActive,
+      contentRect: CGRect(
+        x: (size.width - width) / 2 + currentOffset.width,
+        y: (size.height - height) / 2 + currentOffset.height, width: width, height: height),
       resetZoom: {
         restoreIdentityZoom()
       }
@@ -202,7 +225,8 @@ struct ZoomableVideoContainer<Content: View, Overlay: View>: View {
   }
 
   private func boundedOffset(_ offset: CGSize, in containerSize: CGSize) -> CGSize {
-    VideoZoomBounds.clampedOffset(offset, scale: currentScale,
+    VideoZoomBounds.clampedOffset(
+      offset, scale: currentScale,
       containerSize: containerSize, contentAspectRatio: contentAspectRatio)
   }
 
@@ -254,6 +278,7 @@ struct SupplementPanGestureValue: Equatable {
 
 struct VideoGestureSurface: UIViewRepresentable {
   var isInline = false
+  var allowsHoldGesture = true
   var isGestureEnabled = true
   let isZoomed: Bool
   let isMultiTouchGestureActive: Bool
@@ -261,8 +286,8 @@ struct VideoGestureSurface: UIViewRepresentable {
   let onPinchUpdate: (SupplementPinchGestureValue) -> Void
   let onPanUpdate: (SupplementPanGestureValue) -> Void
   let onLongPressStateChanged: @MainActor (UIGestureRecognizer.State) -> Void
-  let onDoubleTap: @MainActor () -> Void
-  var onSingleTap: (@MainActor () -> Void)? = nil
+  let onDoubleTap: (@MainActor () -> Void)?
+  var onSingleTap: (@MainActor (CGPoint) -> Void)? = nil
 
   func makeCoordinator() -> Coordinator {
     Coordinator(
@@ -299,34 +324,32 @@ struct VideoGestureSurface: UIViewRepresentable {
     panRecognizer.delegate = context.coordinator
     view.addGestureRecognizer(panRecognizer)
 
-    let longPressRecognizer = UILongPressGestureRecognizer(
-      target: context.coordinator,
-      action: #selector(Coordinator.handleLongPress(_:))
-    )
-    longPressRecognizer.cancelsTouchesInView = false
-    longPressRecognizer.delegate = context.coordinator
-    view.addGestureRecognizer(longPressRecognizer)
-
-    let tapRecognizer = UITapGestureRecognizer(
-      target: context.coordinator,
-      action: #selector(Coordinator.handleDoubleTap(_:))
-    )
-    tapRecognizer.numberOfTapsRequired = 2
-    tapRecognizer.cancelsTouchesInView = false
-    tapRecognizer.delegate = context.coordinator
-    view.addGestureRecognizer(tapRecognizer)
-
     context.coordinator.pinchRecognizer = pinchRecognizer
     context.coordinator.panRecognizer = panRecognizer
-    context.coordinator.longPressRecognizer = longPressRecognizer
-    context.coordinator.tapRecognizer = tapRecognizer
+    if onDoubleTap != nil {
+      let longPress = UILongPressGestureRecognizer(
+        target: context.coordinator, action: #selector(Coordinator.handleLongPress(_:)))
+      longPress.cancelsTouchesInView = false
+      longPress.delegate = context.coordinator
+      longPress.isEnabled = allowsHoldGesture
+      view.addGestureRecognizer(longPress)
+      context.coordinator.longPressRecognizer = longPress
+
+      let doubleTap = UITapGestureRecognizer(
+        target: context.coordinator, action: #selector(Coordinator.handleDoubleTap(_:)))
+      doubleTap.numberOfTapsRequired = 2
+      doubleTap.cancelsTouchesInView = false
+      doubleTap.delegate = context.coordinator
+      view.addGestureRecognizer(doubleTap)
+      context.coordinator.tapRecognizer = doubleTap
+    }
     if onSingleTap != nil {
       let singleTap = UITapGestureRecognizer(
         target: context.coordinator, action: #selector(Coordinator.handleSingleTap(_:))
       )
       singleTap.cancelsTouchesInView = false
       singleTap.delegate = context.coordinator
-      singleTap.require(toFail: tapRecognizer)
+      if let doubleTap = context.coordinator.tapRecognizer { singleTap.require(toFail: doubleTap) }
       view.addGestureRecognizer(singleTap)
       context.coordinator.singleTapRecognizer = singleTap
     }
@@ -335,6 +358,7 @@ struct VideoGestureSurface: UIViewRepresentable {
 
   func updateUIView(_ view: UIView, context: Context) {
     view.isUserInteractionEnabled = isGestureEnabled
+    context.coordinator.longPressRecognizer?.isEnabled = allowsHoldGesture
     context.coordinator.isZoomed = isZoomed
     context.coordinator.isMultiTouchGestureActive = isMultiTouchGestureActive
     context.coordinator.shouldReceivePlaybackTouch = shouldReceivePlaybackTouch
@@ -357,8 +381,8 @@ struct VideoGestureSurface: UIViewRepresentable {
     var onPinchUpdate: (SupplementPinchGestureValue) -> Void
     var onPanUpdate: (SupplementPanGestureValue) -> Void
     @MainActor var onLongPressStateChanged: (UIGestureRecognizer.State) -> Void
-    @MainActor var onDoubleTap: () -> Void
-    @MainActor var onSingleTap: (() -> Void)?
+    @MainActor var onDoubleTap: (() -> Void)?
+    @MainActor var onSingleTap: ((CGPoint) -> Void)?
     weak var pinchRecognizer: UIPinchGestureRecognizer?
     weak var panRecognizer: UIPanGestureRecognizer?
     weak var longPressRecognizer: UILongPressGestureRecognizer?
@@ -378,8 +402,8 @@ struct VideoGestureSurface: UIViewRepresentable {
       onPinchUpdate: @escaping (SupplementPinchGestureValue) -> Void,
       onPanUpdate: @escaping (SupplementPanGestureValue) -> Void,
       onLongPressStateChanged: @escaping @MainActor (UIGestureRecognizer.State) -> Void,
-      onDoubleTap: @escaping @MainActor () -> Void,
-      onSingleTap: (@MainActor () -> Void)? = nil
+      onDoubleTap: (@MainActor () -> Void)?,
+      onSingleTap: (@MainActor (CGPoint) -> Void)? = nil
     ) {
       self.isZoomed = isZoomed
       self.isMultiTouchGestureActive = isMultiTouchGestureActive
@@ -459,9 +483,11 @@ struct VideoGestureSurface: UIViewRepresentable {
     func handleLongPress(_ recognizer: UILongPressGestureRecognizer) {
       guard recognizer === longPressRecognizer, recognizer.view != nil else { return }
       let state = recognizer.state
-      guard VideoGesturePolicy.allowsHoldBoost(
-        isMultiTouchGestureActive: hasActiveMultiTouchGesture
-      ) else {
+      guard
+        VideoGesturePolicy.allowsHoldBoost(
+          isMultiTouchGestureActive: hasActiveMultiTouchGesture
+        )
+      else {
         if isActive(state) {
           MainActor.assumeIsolated { onLongPressStateChanged(.cancelled) }
         }
@@ -479,19 +505,21 @@ struct VideoGestureSurface: UIViewRepresentable {
     @objc
     func handleDoubleTap(_ recognizer: UITapGestureRecognizer) {
       guard recognizer === tapRecognizer, recognizer.view != nil, recognizer.state == .ended,
-            VideoGesturePolicy.allowsDoubleTapPlayback(
-              isMultiTouchGestureActive: hasActiveMultiTouchGesture
-            ) else {
+        VideoGesturePolicy.allowsDoubleTapPlayback(
+          isMultiTouchGestureActive: hasActiveMultiTouchGesture
+        )
+      else {
         return
       }
-      MainActor.assumeIsolated { onDoubleTap() }
+      MainActor.assumeIsolated { onDoubleTap?() }
     }
 
     @objc
     func handleSingleTap(_ recognizer: UITapGestureRecognizer) {
-      guard recognizer === singleTapRecognizer, recognizer.view != nil,
-        recognizer.state == .ended, !hasActiveMultiTouchGesture else { return }
-      MainActor.assumeIsolated { onSingleTap?() }
+      guard recognizer === singleTapRecognizer, let view = recognizer.view,
+        recognizer.state == .ended, !hasActiveMultiTouchGesture
+      else { return }
+      MainActor.assumeIsolated { onSingleTap?(recognizer.location(in: view)) }
     }
 
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
@@ -521,14 +549,15 @@ struct VideoGestureSurface: UIViewRepresentable {
       _ gestureRecognizer: UIGestureRecognizer,
       shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
     ) -> Bool {
-      gestureRecognizer.view === otherGestureRecognizer.view &&
-        (isPinchGesture(gestureRecognizer) || isPinchGesture(otherGestureRecognizer))
+      gestureRecognizer.view === otherGestureRecognizer.view
+        && (isPinchGesture(gestureRecognizer) || isPinchGesture(otherGestureRecognizer))
     }
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
       guard isPlaybackGesture(gestureRecognizer),
-            let view = gestureRecognizer.view,
-            let shouldReceivePlaybackTouch else {
+        let view = gestureRecognizer.view,
+        let shouldReceivePlaybackTouch
+      else {
         return true
       }
       return shouldReceivePlaybackTouch(touch, view)
@@ -537,11 +566,13 @@ struct VideoGestureSurface: UIViewRepresentable {
     private func isPlaybackGesture(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
       if let singleTapRecognizer, gestureRecognizer === singleTapRecognizer { return true }
       if let longPressRecognizer,
-         gestureRecognizer === longPressRecognizer {
+        gestureRecognizer === longPressRecognizer
+      {
         return true
       }
       if let tapRecognizer,
-         gestureRecognizer === tapRecognizer {
+        gestureRecognizer === tapRecognizer
+      {
         return true
       }
       return false

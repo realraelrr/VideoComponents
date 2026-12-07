@@ -15,6 +15,7 @@ public struct InlinePlaybackView<TopTrailingAccessory: View, StatusOverlay: View
   let placeholderImage: (@MainActor () -> UIImage?)?
   let sourceIdentity: AnyHashable?
   let labels: VideoPlaybackLabels
+  let preparedVideo: PreparedVideoPresentation?
   let style: VideoPlaybackStyle
 
   @State private var isInlineZooming = false
@@ -32,6 +33,7 @@ public struct InlinePlaybackView<TopTrailingAccessory: View, StatusOverlay: View
     style: VideoPlaybackStyle = .init(),
     placeholderImage: (@MainActor () -> UIImage?)? = nil,
     sourceIdentity: AnyHashable? = nil,
+    preparedVideo: PreparedVideoPresentation? = nil,
     contentLayout: ((_ video: AnyView, _ transport: AnyView?) -> AnyView)? = nil,
     @ViewBuilder statusOverlay: @escaping () -> StatusOverlay
   ) {
@@ -48,6 +50,7 @@ public struct InlinePlaybackView<TopTrailingAccessory: View, StatusOverlay: View
     self.placeholderImage = placeholderImage
     self.sourceIdentity = sourceIdentity
     self.contentLayout = contentLayout
+    self.preparedVideo = preparedVideo
   }
 
   public var body: some View {
@@ -66,11 +69,11 @@ public struct InlinePlaybackView<TopTrailingAccessory: View, StatusOverlay: View
   @ViewBuilder
   private var playerBody: some View {
     if let contentLayout {
-      contentLayout(AnyView(mediaCard), playbackSession.canTogglePlayback ? AnyView(inlinePlaybackControls) : nil)
+      contentLayout(AnyView(mediaCard), showsTransport ? AnyView(inlinePlaybackControls) : nil)
     } else {
       VStack(alignment: .center, spacing: 12) {
         mediaCard
-        if playbackSession.canTogglePlayback {
+        if showsTransport {
           inlinePlaybackControls
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
@@ -93,9 +96,10 @@ public struct InlinePlaybackView<TopTrailingAccessory: View, StatusOverlay: View
         contentAspectRatio: videoAspectRatio,
         isZooming: $isInlineZooming,
         isMultiTouchGestureActive: $isInlineMultiTouchGestureActive,
-        isGestureEnabled: playbackSession.canUsePlaybackControls,
+        isGestureEnabled: canUsePlaybackGestures,
         cornerRadius: 12,
         isInline: true,
+        allowsHoldGesture: allowsHoldBoost,
         shouldReceivePlaybackTouch: shouldReceiveInlinePlaybackTouch,
         onLongPressStateChanged: { state in
           playbackSession.handleHoldGestureStateChanged(state, allowsHoldBoost: allowsHoldBoost)
@@ -104,9 +108,16 @@ public struct InlinePlaybackView<TopTrailingAccessory: View, StatusOverlay: View
           playbackSession.togglePlayback()
         }
       ) {
-        mediaLayer
+        if let preparedVideo {
+          preparedVideo.picture
+        } else {
+          mediaLayer
+        }
       } overlay: { zoomContext in
         inlineChrome(zoomContext: zoomContext)
+        if let preparedVideo, preparedVideo.isAvailable, !zoomContext.isMultiTouchGestureActive {
+          preparedVideo.accessories(zoomContext.isZooming)
+        }
       }
 
       statusOverlay()
@@ -150,7 +161,8 @@ public struct InlinePlaybackView<TopTrailingAccessory: View, StatusOverlay: View
 
   private var inlineLayerPlayer: AVPlayer? {
     guard let identity = displayedSourceIdentity, playbackSession.isCurrentSource(identity),
-      playbackSession.hasCurrentItem, !isFullscreenPresented else { return nil }
+      playbackSession.hasCurrentItem, !isFullscreenPresented
+    else { return nil }
     return playbackSession.player
   }
 
@@ -190,8 +202,16 @@ public struct InlinePlaybackView<TopTrailingAccessory: View, StatusOverlay: View
     isScrollInteractionActive?.wrappedValue = shouldLock
   }
 
+  private var showsTransport: Bool {
+    playbackSession.canTogglePlayback && (preparedVideo?.isAvailable ?? true)
+  }
+
+  private var canUsePlaybackGestures: Bool {
+    playbackSession.canUsePlaybackControls && (preparedVideo?.isAvailable ?? true)
+  }
+
   private var videoAspectRatio: CGFloat? {
-    playbackSession.videoAspectRatio
+    preparedVideo?.aspectRatio ?? playbackSession.videoAspectRatio
   }
 
 }

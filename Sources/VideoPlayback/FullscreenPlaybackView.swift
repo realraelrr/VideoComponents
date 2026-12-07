@@ -13,6 +13,7 @@ public struct FullscreenPlaybackView<TrailingAccessory: View, StatusOverlay: Vie
   let statusOverlay: () -> StatusOverlay
   let placeholderImage: (@MainActor () -> UIImage?)?
   let sourceIdentity: AnyHashable?
+  let preparedVideo: PreparedVideoPresentation?
 
   @State private var isMultiTouchGestureActive = false
   @State private var isChromeVisible = true
@@ -26,6 +27,7 @@ public struct FullscreenPlaybackView<TrailingAccessory: View, StatusOverlay: Vie
     labels: VideoPlaybackLabels = .init(),
     placeholderImage: (@MainActor () -> UIImage?)? = nil,
     sourceIdentity: AnyHashable? = nil,
+    preparedVideo: PreparedVideoPresentation? = nil,
     highQualityControl: VideoHighQualityControl? = nil,
     @ViewBuilder trailingAccessory: @escaping () -> TrailingAccessory,
     @ViewBuilder statusOverlay: @escaping () -> StatusOverlay
@@ -39,16 +41,19 @@ public struct FullscreenPlaybackView<TrailingAccessory: View, StatusOverlay: Vie
     self.statusOverlay = statusOverlay
     self.placeholderImage = placeholderImage
     self.sourceIdentity = sourceIdentity
+    self.preparedVideo = preparedVideo
   }
 
   public var body: some View {
     GeometryReader { proxy in
       fullscreenBody(safeAreaInsets: proxy.safeAreaInsets)
     }
-    .background(FullscreenContactObserver { active in
-      isVideoTouchActive = active
-      interactionID = UUID()
-    })
+    .background(
+      FullscreenContactObserver { active in
+        isVideoTouchActive = active
+        interactionID = UUID()
+      }
+    )
     .onAppear {
       playbackSession.cancelHold()
       showChrome()
@@ -56,13 +61,12 @@ public struct FullscreenPlaybackView<TrailingAccessory: View, StatusOverlay: Vie
     .onDisappear {
       playbackSession.cancelHold()
     }
-    .onChange(of: playbackSession.canUsePlaybackControls) { _, _ in showChrome() }
+    .onChange(of: canUsePlaybackGestures) { _, _ in showChrome() }
     .onChange(of: playbackSession.isPlaybackRequested) { _, _ in showChrome() }
     .onChange(of: scenePhase) { _, _ in showChrome() }
     .task(id: autoHideRequestID) {
       guard let request = autoHideRequestID else { return }
-      do { try await Task.sleep(for: .seconds(3)) }
-      catch { return }
+      do { try await Task.sleep(for: .seconds(3)) } catch { return }
       guard !Task.isCancelled, autoHideRequestID == request else { return }
       isChromeVisible = false
     }
@@ -76,11 +80,12 @@ public struct FullscreenPlaybackView<TrailingAccessory: View, StatusOverlay: Vie
       Color.black.ignoresSafeArea()
 
       ZoomableVideoContainer(
-        contentAspectRatio: playbackSession.videoAspectRatio,
+        contentAspectRatio: preparedVideo?.aspectRatio ?? playbackSession.videoAspectRatio,
         isZooming: .constant(false),
         isMultiTouchGestureActive: $isMultiTouchGestureActive,
-        isGestureEnabled: playbackSession.canUsePlaybackControls,
+        isGestureEnabled: canUsePlaybackGestures,
         cornerRadius: 0,
+        allowsHoldGesture: allowsHoldBoost,
         shouldReceivePlaybackTouch: shouldReceiveFullscreenPlaybackTouch,
         onLongPressStateChanged: { state in
           if state == .began { showChrome() }
@@ -90,24 +95,28 @@ public struct FullscreenPlaybackView<TrailingAccessory: View, StatusOverlay: Vie
           showChrome()
           playbackSession.togglePlayback()
         },
-        onSingleTap: {
+        onSingleTap: { _, _ in
           isChromeVisible.toggle()
           interactionID = UUID()
         }
       ) {
-        InlineVideoPlayerLayer(
-          player: layerPlayer,
-          videoGravity: .resizeAspect,
-          placeholderImage: placeholderImageValue,
-          isPlayerReady: playbackSession.isPlayerReady,
-          sourceIdentity: identity,
-          waitsForPlayback: true,
-          hasPresentedVideo: identity == playbackSession.currentSourceIdentity && playbackSession.hasPresentedVideo,
-          onVideoPresented: { [weak playbackSession] _ in
-            guard let identity else { return }
-            playbackSession?.didPresentVideo(for: identity, sourcePresentationID: presentationID)
-          }
-        )
+        if let preparedVideo {
+          preparedVideo.picture
+        } else {
+          InlineVideoPlayerLayer(
+            player: layerPlayer,
+            videoGravity: .resizeAspect,
+            placeholderImage: placeholderImageValue,
+            isPlayerReady: playbackSession.isPlayerReady,
+            sourceIdentity: identity,
+            waitsForPlayback: true,
+            hasPresentedVideo: identity == playbackSession.currentSourceIdentity && playbackSession.hasPresentedVideo,
+            onVideoPresented: { [weak playbackSession] _ in
+              guard let identity else { return }
+              playbackSession?.didPresentVideo(for: identity, sourcePresentationID: presentationID)
+            }
+          )
+        }
       } overlay: { zoomContext in
         ZStack {
           statusOverlay()
@@ -132,7 +141,8 @@ public struct FullscreenPlaybackView<TrailingAccessory: View, StatusOverlay: Vie
 
   private var layerPlayer: AVPlayer? {
     guard let identity = displayedSourceIdentity, playbackSession.isCurrentSource(identity),
-      playbackSession.hasCurrentItem else { return nil }
+      playbackSession.hasCurrentItem
+    else { return nil }
     return playbackSession.player
   }
 
@@ -140,7 +150,7 @@ public struct FullscreenPlaybackView<TrailingAccessory: View, StatusOverlay: Vie
     VStack(spacing: 0) {
       Spacer()
 
-      if playbackSession.canTogglePlayback {
+      if canShowTransport {
         fullscreenControls
           .opacity(showsPlaybackControls ? 1 : 0)
           .allowsHitTesting(showsPlaybackControls)
@@ -187,7 +197,7 @@ public struct FullscreenPlaybackView<TrailingAccessory: View, StatusOverlay: Vie
           }
         }
 
-        trailingAccessory()
+        if preparedVideo?.isAvailable != false { trailingAccessory() }
       }
     )
     .opacity(showsChrome ? 1 : 0)
@@ -222,18 +232,27 @@ public struct FullscreenPlaybackView<TrailingAccessory: View, StatusOverlay: Vie
     )
   }
 
+  private var canShowTransport: Bool {
+    playbackSession.canTogglePlayback && (preparedVideo?.isAvailable ?? true)
+  }
+
+  private var canUsePlaybackGestures: Bool {
+    playbackSession.canUsePlaybackControls && (preparedVideo?.isAvailable ?? true)
+  }
+
   private var showsChrome: Bool {
-    isChromeVisible || isVoiceOverEnabled || !playbackSession.canUsePlaybackControls
+    isChromeVisible || isVoiceOverEnabled || !canUsePlaybackGestures
   }
 
   private var showsPlaybackControls: Bool {
-    playbackSession.canTogglePlayback && showsChrome && !isMultiTouchGestureActive
+    canShowTransport && showsChrome && !isMultiTouchGestureActive
   }
 
   private var autoHideRequestID: UUID? {
-    guard isChromeVisible, playbackSession.canUsePlaybackControls,
+    guard isChromeVisible, canUsePlaybackGestures,
       !isVideoTouchActive, !isMultiTouchGestureActive,
-      !isVoiceOverEnabled, scenePhase == .active else { return nil }
+      !isVoiceOverEnabled, scenePhase == .active
+    else { return nil }
     return interactionID
   }
 

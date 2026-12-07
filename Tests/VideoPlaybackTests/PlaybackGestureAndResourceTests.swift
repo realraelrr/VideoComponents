@@ -36,7 +36,7 @@ final class PlaybackGestureTests: XCTestCase {
       view.addGestureRecognizer(recognizer)
     }
     coordinator.singleTapRecognizer = singleTap
-    coordinator.onSingleTap = { singleTaps += 1 }
+    coordinator.onSingleTap = { _ in singleTaps += 1 }
     coordinator.handleSingleTap(foreignTap)
     XCTAssertEqual(singleTaps, 0)
     coordinator.handleSingleTap(singleTap)

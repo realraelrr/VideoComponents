@@ -187,6 +187,12 @@ import UIKit
       || (preparation != nil && preparationRequest?.isReady != true)
   }
 
+  /// Reports the first playing picture from a host-owned presentation of the current item.
+  public func didPresentPreparedVideo(_ item: AVPlayerItem) {
+    guard !hasPresentedVideo, player.currentItem === item, let loadedResource else { return }
+    didPresentVideo(for: loadedResource, sourcePresentationID: sourcePresentationID)
+  }
+
   func didPresentVideo(for identity: AnyHashable, sourcePresentationID: UUID) {
     // The rendering layer already witnessed native playback and display readiness.
     // A pause before delivery must not erase a picture that was actually shown.
