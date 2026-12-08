@@ -4,6 +4,16 @@ import XCTest
 
 @MainActor
 final class PlaybackTransportTests: XCTestCase {
+  func testHidingIdleRateIndicatorKeepsLongPressFeedback() {
+    XCTAssertEqual(VideoPlaybackRateDisplay.indicatorText(playbackRate: 0.5, isHolding: false), "0.50x")
+    XCTAssertNil(VideoPlaybackRateDisplay.indicatorText(playbackRate: 0.5, isHolding: false, showsIdleRate: false))
+    XCTAssertEqual(
+      VideoPlaybackRateDisplay.indicatorText(playbackRate: 0.5, isHolding: true, showsIdleRate: false), "1.00x")
+    XCTAssertEqual(
+      VideoPlaybackRateDisplay.indicatorText(playbackRate: 1, isHolding: true, showsIdleRate: false), "2.00x")
+    XCTAssertNil(VideoPlaybackRateDisplay.indicatorText(playbackRate: 1, isHolding: false))
+  }
+
   func testPreparationWaitsBeforeNativePlayAndUsesLatestHoldRate() async throws {
     let preparation = ControlledPlaybackPreparation()
     let session = try await makeReadyPlaybackSession(

@@ -217,9 +217,14 @@ import UIKit
   }
 
   public var playbackRateIndicatorText: String? {
+    playbackRateIndicatorText(showsIdleRate: true)
+  }
+
+  func playbackRateIndicatorText(showsIdleRate: Bool) -> String? {
     VideoPlaybackRateDisplay.indicatorText(
       playbackRate: playbackConfig.playbackRate,
-      isHolding: playbackInteraction == .holding
+      isHolding: playbackInteraction == .holding,
+      showsIdleRate: showsIdleRate
     )
   }
 

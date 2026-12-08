@@ -9,6 +9,8 @@ public struct InlinePlaybackView<TopTrailingAccessory: View, StatusOverlay: View
   let isScrollInteractionActive: Binding<Bool>?
   let contentLayout: ((_ video: AnyView, _ transport: AnyView?) -> AnyView)?
   let maximumCardSize: CGSize
+  let topLeadingAccessory: (() -> AnyView)?
+  let showsIdlePlaybackRateIndicator: Bool
   let topTrailingAccessory: () -> TopTrailingAccessory
   let onRequestFullscreen: (() -> Void)?
   let statusOverlay: () -> StatusOverlay
@@ -27,6 +29,8 @@ public struct InlinePlaybackView<TopTrailingAccessory: View, StatusOverlay: View
     isFullscreenPresented: Bool = false,
     isScrollInteractionActive: Binding<Bool>? = nil,
     maximumCardSize: CGSize = CGSize(width: 320, height: 450),
+    topLeadingAccessory: (() -> AnyView)? = nil,
+    showsIdlePlaybackRateIndicator: Bool = true,
     @ViewBuilder topTrailingAccessory: @escaping () -> TopTrailingAccessory,
     onRequestFullscreen: (() -> Void)? = nil,
     labels: VideoPlaybackLabels = .init(),
@@ -42,6 +46,8 @@ public struct InlinePlaybackView<TopTrailingAccessory: View, StatusOverlay: View
     self.isFullscreenPresented = isFullscreenPresented
     self.isScrollInteractionActive = isScrollInteractionActive
     self.maximumCardSize = maximumCardSize
+    self.topLeadingAccessory = topLeadingAccessory
+    self.showsIdlePlaybackRateIndicator = showsIdlePlaybackRateIndicator
     self.topTrailingAccessory = topTrailingAccessory
     self.onRequestFullscreen = onRequestFullscreen
     self.labels = labels
@@ -126,16 +132,22 @@ public struct InlinePlaybackView<TopTrailingAccessory: View, StatusOverlay: View
   }
 
   private func inlineChrome(zoomContext: VideoZoomContext) -> some View {
-    VideoChromeOverlay(
+    let isBlocked = playbackSession.status.allowsHitTesting
+    return VideoChromeOverlay(
       isZooming: zoomContext.isZooming,
       isMultiTouchGestureActive: zoomContext.isMultiTouchGestureActive,
-      isBlockingStatusOverlayVisible: playbackSession.status.allowsHitTesting,
-      playbackRateText: playbackSession.playbackRateIndicatorText,
+      isBlockingStatusOverlayVisible: isBlocked,
+      playbackRateText: playbackSession.playbackRateIndicatorText(showsIdleRate: showsIdlePlaybackRateIndicator),
       labels: labels,
-      onResetZoom: zoomContext.resetZoom
-    ) {
-      topTrailingAccessory()
-    }
+      onResetZoom: zoomContext.resetZoom,
+      leadingAction: {
+        if !isBlocked, !zoomContext.isZooming, !zoomContext.isMultiTouchGestureActive,
+           preparedVideo?.isAvailable ?? true, let topLeadingAccessory {
+          topLeadingAccessory()
+        }
+      },
+      trailingAction: topTrailingAccessory
+    )
   }
 
   private var mediaLayer: some View {

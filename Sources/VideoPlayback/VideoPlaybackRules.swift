@@ -34,14 +34,14 @@ public struct VideoPlaybackConfig: Equatable {
 }
 
 enum VideoPlaybackRateDisplay {
-  static func indicatorText(playbackRate: Float, isHolding: Bool) -> String? {
+  static func indicatorText(playbackRate: Float, isHolding: Bool, showsIdleRate: Bool = true) -> String? {
     let config = VideoPlaybackConfig(playbackRate: playbackRate)
     if isHolding {
       return text(for: config.holdBoostedRate)
     }
 
     let rate = config.playbackRate
-    guard abs(rate - VideoPlaybackConfig.normalRate) > 0.001 else {
+    guard showsIdleRate, abs(rate - VideoPlaybackConfig.normalRate) > 0.001 else {
       return nil
     }
     return text(for: rate)
