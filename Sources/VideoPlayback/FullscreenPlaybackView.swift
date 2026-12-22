@@ -7,10 +7,11 @@ public struct FullscreenPlaybackView<TrailingAccessory: View, StatusOverlay: Vie
   @ObservedObject var playbackSession: PlaybackSession
   let allowsHoldBoost: Bool
   let onClose: @MainActor @Sendable () -> Void
+  let isCloseEnabled: Bool
   let labels: VideoPlaybackLabels
   let highQualityControl: VideoHighQualityControl?
   let trailingAccessory: () -> TrailingAccessory
-  let statusOverlay: () -> StatusOverlay
+  let statusOverlay: (CGRect) -> StatusOverlay
   let placeholderImage: (@MainActor () -> UIImage?)?
   let sourceIdentity: AnyHashable?
   let preparedVideo: PreparedVideoPresentation?
@@ -24,6 +25,7 @@ public struct FullscreenPlaybackView<TrailingAccessory: View, StatusOverlay: Vie
     playbackSession: PlaybackSession,
     allowsHoldBoost: Bool = true,
     onClose: @escaping @MainActor @Sendable () -> Void,
+    isCloseEnabled: Bool = true,
     labels: VideoPlaybackLabels = .init(),
     placeholderImage: (@MainActor () -> UIImage?)? = nil,
     sourceIdentity: AnyHashable? = nil,
@@ -32,13 +34,35 @@ public struct FullscreenPlaybackView<TrailingAccessory: View, StatusOverlay: Vie
     @ViewBuilder trailingAccessory: @escaping () -> TrailingAccessory,
     @ViewBuilder statusOverlay: @escaping () -> StatusOverlay
   ) {
+    self.init(
+      playbackSession: playbackSession, allowsHoldBoost: allowsHoldBoost, onClose: onClose,
+      isCloseEnabled: isCloseEnabled, labels: labels, placeholderImage: placeholderImage,
+      sourceIdentity: sourceIdentity, preparedVideo: preparedVideo, highQualityControl: highQualityControl,
+      trailingAccessory: trailingAccessory, visibleVideoOverlay: { _ in statusOverlay() })
+  }
+
+  /// The overlay receives the displayed video rectangle clipped to the viewport, including live zoom and pan.
+  public init(
+    playbackSession: PlaybackSession,
+    allowsHoldBoost: Bool = true,
+    onClose: @escaping @MainActor @Sendable () -> Void,
+    isCloseEnabled: Bool = true,
+    labels: VideoPlaybackLabels = .init(),
+    placeholderImage: (@MainActor () -> UIImage?)? = nil,
+    sourceIdentity: AnyHashable? = nil,
+    preparedVideo: PreparedVideoPresentation? = nil,
+    highQualityControl: VideoHighQualityControl? = nil,
+    @ViewBuilder trailingAccessory: @escaping () -> TrailingAccessory,
+    @ViewBuilder visibleVideoOverlay: @escaping (CGRect) -> StatusOverlay
+  ) {
     self.playbackSession = playbackSession
     self.allowsHoldBoost = allowsHoldBoost
     self.onClose = onClose
+    self.isCloseEnabled = isCloseEnabled
     self.labels = labels
     self.highQualityControl = highQualityControl
     self.trailingAccessory = trailingAccessory
-    self.statusOverlay = statusOverlay
+    self.statusOverlay = visibleVideoOverlay
     self.placeholderImage = placeholderImage
     self.sourceIdentity = sourceIdentity
     self.preparedVideo = preparedVideo
@@ -119,7 +143,7 @@ public struct FullscreenPlaybackView<TrailingAccessory: View, StatusOverlay: Vie
         }
       } overlay: { zoomContext in
         ZStack {
-          statusOverlay()
+          statusOverlay(zoomContext.visibleContentRect)
             .allowsHitTesting(playbackSession.status.allowsHitTesting)
           fullscreenChrome(zoomContext: zoomContext, safeAreaInsets: safeAreaInsets)
         }
@@ -182,6 +206,8 @@ public struct FullscreenPlaybackView<TrailingAccessory: View, StatusOverlay: Vie
           accessibilityLabel: labels.close,
           action: onClose
         )
+        .disabled(!isCloseEnabled)
+        .opacity(isCloseEnabled ? 1 : 0.4)
       },
       trailingAction: {
         if showsPlaybackControls {

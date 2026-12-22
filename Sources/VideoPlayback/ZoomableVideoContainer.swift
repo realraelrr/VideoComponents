@@ -5,6 +5,7 @@ struct VideoZoomContext {
   let isZooming: Bool
   let isMultiTouchGestureActive: Bool
   let contentRect: CGRect
+  let visibleContentRect: CGRect
   let resetZoom: @MainActor () -> Void
 }
 
@@ -212,12 +213,14 @@ struct ZoomableVideoContainer<Content: View, Overlay: View>: View {
     let fit = VideoZoomGeometry.contentRect(containerSize: size, contentAspectRatio: contentAspectRatio)
     let width = fit.width * currentScale
     let height = fit.height * currentScale
+    let contentRect = CGRect(
+      x: (size.width - width) / 2 + currentOffset.width,
+      y: (size.height - height) / 2 + currentOffset.height, width: width, height: height)
     return VideoZoomContext(
       isZooming: isCurrentScaleZoomed,
       isMultiTouchGestureActive: isMultiTouchGestureActive,
-      contentRect: CGRect(
-        x: (size.width - width) / 2 + currentOffset.width,
-        y: (size.height - height) / 2 + currentOffset.height, width: width, height: height),
+      contentRect: contentRect,
+      visibleContentRect: contentRect.intersection(CGRect(origin: .zero, size: size)),
       resetZoom: {
         restoreIdentityZoom()
       }

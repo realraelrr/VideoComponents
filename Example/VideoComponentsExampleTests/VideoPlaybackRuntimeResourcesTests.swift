@@ -121,6 +121,53 @@ final class VideoPlaybackMountedTests: XCTestCase {
     XCTAssertEqual(after.midY, focus.y, accuracy: 1)
   }
 
+  func testFullscreenVisibleVideoOverlayFollowsMountedPinchAndPan() async throws {
+    let session = try await readySession()
+    var visibleRect: CGRect = .zero
+    let host = UIHostingController(rootView: FullscreenPlaybackView(
+      playbackSession: session, onClose: {},
+      preparedVideo: .init(aspectRatio: 16 / 9, isAvailable: true) {
+        Color.yellow.aspectRatio(16 / 9, contentMode: .fit)
+      },
+      trailingAccessory: { EmptyView() },
+      visibleVideoOverlay: { rect in
+        Color.clear.onChange(of: rect, initial: true) { _, latest in visibleRect = latest }
+      }
+    ).environment(\.scenePhase, .active))
+    let window = mount(host, size: CGSize(width: 390, height: 700))
+    defer { window.isHidden = true; window.rootViewController = nil; session.cleanup() }
+    try await Task.sleep(for: .milliseconds(100))
+    let surface = try XCTUnwrap(findGestureSurface(host.view))
+    let coordinator = try XCTUnwrap(surface.gestureRecognizers?.first?.delegate as? VideoGestureSurface.Coordinator)
+    func verifyVisibleRect() throws {
+      let actual = try XCTUnwrap(renderedYellowRect(in: host.view))
+      let reported = surface.convert(visibleRect, to: host.view)
+      XCTAssertEqual(reported.minX, actual.minX, accuracy: 2)
+      XCTAssertEqual(reported.maxX, actual.maxX, accuracy: 2)
+      XCTAssertEqual(reported.minY, actual.minY, accuracy: 2)
+      XCTAssertEqual(reported.maxY, actual.maxY, accuracy: 2)
+    }
+    func pinch(_ scale: CGFloat) async throws {
+      for (state, value) in [(UIGestureRecognizer.State.began, CGFloat(1)), (.changed, scale), (.ended, scale)] {
+        coordinator.onPinchUpdate(.init(scale: value, location: CGPoint(x: surface.bounds.midX, y: surface.bounds.midY),
+          state: state, numberOfTouches: 2))
+      }
+      try await Task.sleep(for: .milliseconds(50))
+      try verifyVisibleRect()
+    }
+    try verifyVisibleRect()
+    let initial = visibleRect
+    try await pinch(2)
+    XCTAssertGreaterThan(visibleRect.height, initial.height)
+    coordinator.onPanUpdate(.init(translation: .zero, state: .began, numberOfTouches: 1))
+    coordinator.onPanUpdate(.init(translation: CGSize(width: 180, height: 100), state: .changed, numberOfTouches: 1))
+    coordinator.onPanUpdate(.init(translation: CGSize(width: 180, height: 100), state: .ended, numberOfTouches: 1))
+    try await Task.sleep(for: .milliseconds(50))
+    try verifyVisibleRect()
+    try await pinch(2)
+    XCTAssertEqual(visibleRect, surface.bounds)
+  }
+
   func testBlockingStatusCannotCoverOrInterceptFullscreenClose() async throws {
     let session = PlaybackSession()
     let source = PlaybackSource(identity: "unavailable", load: { throw NSError(domain: "fixture", code: 1) })
